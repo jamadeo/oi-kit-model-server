@@ -6,11 +6,6 @@ description = "OpenAI-shaped HTTP model server backed by oi-kit-local-inference"
 license = "Apache-2.0"
 publish = false
 
-[features]
-default = []
-# Apple-silicon MLX backend (safemlx) instead of llama.cpp for SafeTensors models.
-mlx = ["oi-kit-local-inference/mlx"]
-
 [dependencies]
 oi-kit-local-inference = "=0.1.0-alpha.16"
 oi-kit-provider-types = "=0.1.0-alpha.16"
@@ -32,13 +27,3 @@ uuid = { version = "1", features = ["v4"] }
 [profile.release]
 opt-level = 3
 lto = false
-
-[patch.crates-io]
-# safemlx-sys 0.1.3 bundles MLX v0.31.2, whose Metal kernels do not compile with
-# the Xcode 27 Metal toolchain (ml-explore/mlx#4533). This vendored copy only
-# bumps the fetched MLX tag to v0.32.5.
-safemlx-sys = { path = "vendor/safemlx-sys" }
-# alpha.16's mlx feature does not compile against safemlx-lm 0.4.1 (renamed
-# generation API, i32/i64 usage mismatch); this vendored copy carries the
-# minimal fixes plus the MLX v0.32.4 sources in safemlx-sys.
-oi-kit-local-inference = { path = "vendor/oi-kit-local-inference" }

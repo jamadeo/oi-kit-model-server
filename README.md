@@ -35,33 +35,19 @@ cargo build --release
 llama.cpp is compiled from source, so a C/C++ toolchain and `cmake` are
 required. On macOS, metal is enabled by the `oi-kit-local-inference` crate.
 
-### MLX backend (experimental — does not run Qwen3.5 dense)
+### Backend note
 
-`cargo build --release --features mlx` switches Apple-silicon inference to the
-`safemlx` MLX backend and accepts an MLX SafeTensors model directory
-(`config.json`, `tokenizer.json`, `*.safetensors`). Building it compiles MLX,
-which requires the **Metal toolchain from full Xcode**
-(`xcodebuild -downloadComponent MetalToolchain`; see
-`scripts/check-metal-toolchain.sh`).
+The server uses the supported `llama.cpp` backend (GGUF weights). Two
+alternatives were evaluated and rejected:
 
-Getting it to compile at all took three local patches, vendored under
-`vendor/`:
-
-- `safemlx-sys`: the crates.io release bundles MLX `v0.31.2`, whose Metal
-  kernels fail on the Xcode 27 toolchain (ml-explore/mlx#4533). The vendored
-  copy carries mlx-c `v0.8.0` fetching MLX `v0.32.4`.
-- `oi-kit-local-inference`: the published `mlx` feature does not compile
-  against `safemlx-lm 0.4.1` (generation API renamed to
-  `generate_input_with_cache`, `Usage::new` expects `i64`). Fixed in the
-  vendored copy.
-
-Runtime status with that patched stack: the backend **does not support the
-dense Qwen3.5 architecture** (`unsupported model type: qwen3_5_text`; only
-`qwen3`, `qwen3_5_moe`, `llama`, `gemma4`, `nemotron_h`). Probe runs with
-supported `mlx-community/Qwen3-1.7B-4bit` and `Llama-3.2-1B-Instruct-4bit`
-also failed at inference with an `rms_norm` shape error, so this backend
-generation is not usable as-is. Running Qwen3.5-9B on MLX needs the Eredu
-backend (draft PR aaif-goose/goose#12937), not `safemlx`.
+- **safemlx MLX** (the `mlx` feature in `oi-kit-local-inference 0.1.0-alpha.16`)
+  does not compile against `safemlx-lm 0.4.1`, needs MLX `v0.32.4` or newer for
+  the Xcode 27 Metal toolchain, does not support the dense Qwen3.5
+  architecture, and failed inference probes on supported models.
+- **Eredu** (draft PR aaif-goose/goose#12937) is built against
+  `0.1.0-alpha.13` crates with a different package layout
+  (`goose-local-inference`/`goose-provider-types`), so it cannot be mixed with
+  the supported `0.1.0-alpha.16` crates; the branch is stale.
 
 ## Run
 
