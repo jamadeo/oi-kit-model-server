@@ -1153,8 +1153,6 @@ dependencies = [
 [[package]]
 name = "oi-kit-local-inference"
 version = "0.1.0-alpha.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0c7570592a2cdf22bca4df0cdca538e5fd44299e8da4100d204d343e0980734"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1202,8 +1200,6 @@ dependencies = [
 [[package]]
 name = "oi-kit-provider-types"
 version = "0.1.0-alpha.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be8d4d3db9865f431d8723fd95861a51f886c68bf164bed0fc158fc21b6e7cee"
 dependencies = [
  "anyhow",
  "async-stream",

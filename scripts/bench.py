@@ -68,6 +68,12 @@ def main():
     ap.add_argument("--prompt-tokens", type=int, default=200)
     ap.add_argument("--max-tokens", type=int, default=128)
     ap.add_argument("--repeat", type=int, default=2)
+    ap.add_argument(
+        "--grow",
+        type=int,
+        default=0,
+        help="tokens appended to the prompt on each repeat (append-only conversation)",
+    )
     ap.add_argument("--label", default="")
     ap.add_argument(
         "--suffix",
@@ -75,8 +81,8 @@ def main():
     )
     args = ap.parse_args()
 
-    prompt = build_prompt(args.prompt_tokens)
     for i in range(args.repeat):
+        prompt = build_prompt(args.prompt_tokens + i * args.grow)
         ttft, total, usage, chunks = stream(args.base, args.model, prompt, args.max_tokens, args.suffix)
         if usage:
             pt = usage.get("prompt_tokens")

@@ -27,3 +27,9 @@ uuid = { version = "1", features = ["v4"] }
 [profile.release]
 opt-level = 3
 lto = false
+
+# Local prompt-cache patch: see REPOS/goose branch feat/local-inference-prompt-cache
+# (upstream PR pending). Remove these two lines to build against crates.io.
+[patch.crates-io]
+oi-kit-local-inference = { path = "../goose/crates/oi-kit-local-inference" }
+oi-kit-provider-types = { path = "../goose/crates/oi-kit-provider-types" }

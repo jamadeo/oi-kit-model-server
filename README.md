@@ -112,34 +112,38 @@ it through `config_resolver::set_model_settings_resolver` (flags
 `scripts/bench.py` reproduces these numbers (`--prompt-tokens`, `--repeat`,
 `--suffix`).
 
-### KV / prompt caching: none
+### KV / prompt caching: patched locally
 
-`oi-kit-local-inference 0.1.0-alpha.16` calls
-`create_and_prefill_context()` for **every** request: it allocates a fresh
-`llama.cpp` context (here an 840 MiB f16 KV cache) and re-prefills the entire
-prompt. There is no cross-request reuse, no `llama_state_seq` save/load, and no
-common-prefix cache.
+Upstream `oi-kit-local-inference 0.1.0-alpha.16` calls
+`create_and_prefill_context()` for **every** request: a fresh `llama.cpp` context
+and a full re-prefill of the whole prompt. On a 4.3k-token goose session that was
+~8 s of prefill per turn, growing with the conversation.
 
-Consequences for goose, which is append-only but re-sends the whole
-conversation each turn (real session, 4 307 → 4 329 prompt tokens):
+This build applies a local patch (`REPOS/goose`, branch
+`feat/local-inference-prompt-cache`, wired in through `[patch.crates-io]` below):
+it saves the context state after prefill and, when the next prompt continues a
+shared token prefix, restores it and decodes only the new tokens.
 
-```
-prompt=4307 completion=32 ttft=10.53s   # first tool call
-prompt=4329 completion=13 ttft=8.16s    # +22 tokens, full prompt re-prefilled
-```
+Identical 7 036-token prompt, 36 completion tokens:
 
-So every turn pays the full prefill (~8 s at 4.3k tokens, ~35 s at 16k).
-Fixing this needs one of:
+| | run 1 | run 2 | run 3 |
+|---|---|---|---|
+| cache off | 15.23 s | 15.19 s | 15.20 s |
+| cache on | 15.23 s | 2.20 s | 2.25 s |
 
-1. A patched `oi-kit-local-inference` (vendored) that keeps the context alive
-   or stores `copy_state_data()` after prefill and reloads it with
-   `set_state_data()` when the next prompt is a byte-exact extension.
-2. An upstream change in aaif-goose/goose (nothing merged as of 2026-12).
-3. A different engine for this server (out of scope while staying on the
-   supported crate).
+goose turn TTFT: `11.8 s / 8.2 s / 8.3 s` before, `8.7 s (cold) / 1.95 s / 0.50 s`
+after. `scripts/bench.py --grow N` emulates an append-only conversation.
 
-Also note: the llama.cpp path in alpha.16 ignores `max_tokens` (only the MLX
-path honours it), so generation runs until EOS or the context fills.
+The state stops 128 tokens short of the prompt end because llama.cpp cannot
+rewind a KV cache (recurrent layers reject partial removal), so reuse is a
+forward continuation. `OI_KIT_LOCAL_PROMPT_CACHE=0` disables it,
+`OI_KIT_LOCAL_PROMPT_CACHE_MAX_MIB` caps state size (2048 default).
+
+Remove the `[patch.crates-io]` block in `Cargo.toml` to build against crates.io;
+that build re-prefills everything.
+
+Also note: the llama.cpp path ignores `max_tokens` (only the MLX path honours
+it), so generation runs until EOS or the context fills.
 
 ## Tests
 
