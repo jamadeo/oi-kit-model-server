@@ -35,16 +35,33 @@ cargo build --release
 llama.cpp is compiled from source, so a C/C++ toolchain and `cmake` are
 required. On macOS, metal is enabled by the `oi-kit-local-inference` crate.
 
-### MLX backend (optional, needs full Xcode)
+### MLX backend (experimental — does not run Qwen3.5 dense)
 
 `cargo build --release --features mlx` switches Apple-silicon inference to the
 `safemlx` MLX backend and accepts an MLX SafeTensors model directory
 (`config.json`, `tokenizer.json`, `*.safetensors`). Building it compiles MLX,
-which requires the **Metal toolchain that ships with full Xcode** — the
-CommandLineTools-only install on this machine has no `metal` utility, so the
-build fails with `xcrun: error: unable to find utility "metal"`. Install Xcode
-and select it with `xcode-select -s /Applications/Xcode.app` before using this
-feature.
+which requires the **Metal toolchain from full Xcode**
+(`xcodebuild -downloadComponent MetalToolchain`; see
+`scripts/check-metal-toolchain.sh`).
+
+Getting it to compile at all took three local patches, vendored under
+`vendor/`:
+
+- `safemlx-sys`: the crates.io release bundles MLX `v0.31.2`, whose Metal
+  kernels fail on the Xcode 27 toolchain (ml-explore/mlx#4533). The vendored
+  copy carries mlx-c `v0.8.0` fetching MLX `v0.32.4`.
+- `oi-kit-local-inference`: the published `mlx` feature does not compile
+  against `safemlx-lm 0.4.1` (generation API renamed to
+  `generate_input_with_cache`, `Usage::new` expects `i64`). Fixed in the
+  vendored copy.
+
+Runtime status with that patched stack: the backend **does not support the
+dense Qwen3.5 architecture** (`unsupported model type: qwen3_5_text`; only
+`qwen3`, `qwen3_5_moe`, `llama`, `gemma4`, `nemotron_h`). Probe runs with
+supported `mlx-community/Qwen3-1.7B-4bit` and `Llama-3.2-1B-Instruct-4bit`
+also failed at inference with an `rms_norm` shape error, so this backend
+generation is not usable as-is. Running Qwen3.5-9B on MLX needs the Eredu
+backend (draft PR aaif-goose/goose#12937), not `safemlx`.
 
 ## Run
 
