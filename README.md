@@ -35,6 +35,17 @@ cargo build --release
 llama.cpp is compiled from source, so a C/C++ toolchain and `cmake` are
 required. On macOS, metal is enabled by the `oi-kit-local-inference` crate.
 
+### MLX backend (optional, needs full Xcode)
+
+`cargo build --release --features mlx` switches Apple-silicon inference to the
+`safemlx` MLX backend and accepts an MLX SafeTensors model directory
+(`config.json`, `tokenizer.json`, `*.safetensors`). Building it compiles MLX,
+which requires the **Metal toolchain that ships with full Xcode** — the
+CommandLineTools-only install on this machine has no `metal` utility, so the
+build fails with `xcrun: error: unable to find utility "metal"`. Install Xcode
+and select it with `xcode-select -s /Applications/Xcode.app` before using this
+feature.
+
 ## Run
 
 ```sh

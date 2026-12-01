@@ -6,6 +6,11 @@ description = "OpenAI-shaped HTTP model server backed by oi-kit-local-inference"
 license = "Apache-2.0"
 publish = false
 
+[features]
+default = []
+# Apple-silicon MLX backend (safemlx) instead of llama.cpp for SafeTensors models.
+mlx = ["oi-kit-local-inference/mlx"]
+
 [dependencies]
 oi-kit-local-inference = "=0.1.0-alpha.16"
 oi-kit-provider-types = "=0.1.0-alpha.16"
