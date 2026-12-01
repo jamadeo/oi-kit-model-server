@@ -1,0 +1,18 @@
+{
+  "name": "oi_kit_local",
+  "engine": "openai",
+  "display_name": "oi-kit local model server",
+  "description": "Local GGUF inference served by oi-kit-model-server behind an OpenAI-compatible API.",
+  "api_key_env": "OI_KIT_LOCAL_API_KEY",
+  "base_url": "http://127.0.0.1:8080/v1/chat/completions",
+  "models": [
+    {
+      "name": "qwen3.5-9b",
+      "context_limit": 32768
+    }
+  ],
+  "dynamic_models": true,
+  "supports_streaming": true,
+  "requires_auth": false,
+  "skip_canonical_filtering": true
+}
