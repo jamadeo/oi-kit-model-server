@@ -90,6 +90,57 @@ providers):
   build, so the URL is written out literally. Edit `base_url` if you move the
   server.
 
+## Performance
+
+Measured on an Apple M6 (16 GB unified memory), `Qwen3.5-9B-Q4_K_M.gguf`,
+`--gpu-layers 999` (all 33 layers offloaded to Metal):
+
+| prompt tokens | TTFT | prefill rate |
+|---|---|---|
+| 241 | 0.5 s | ~480 tok/s |
+| 2 198 | 4.4 s | ~500 tok/s |
+| 8 720 | 17.2 s | ~510 tok/s |
+| 16 329 | 34.8 s | ~470 tok/s |
+
+Decode is ~22 tok/s at f16 KV. Without GPU offload (`--gpu-layers 0`) the same
+241-token request costs 11.3 s TTFT (22 tok/s prefill) and decodes at
+18 tok/s, so the Metal path matters: `n_gpu_layers` must be set, otherwise
+`oi-kit-local-inference` leaves it at `0` and runs on the CPU. The server sets
+it through `config_resolver::set_model_settings_resolver` (flags
+`--gpu-layers`, `--flash-attention`, `--n-batch`, `--n-threads`).
+
+`scripts/bench.py` reproduces these numbers (`--prompt-tokens`, `--repeat`,
+`--suffix`).
+
+### KV / prompt caching: none
+
+`oi-kit-local-inference 0.1.0-alpha.16` calls
+`create_and_prefill_context()` for **every** request: it allocates a fresh
+`llama.cpp` context (here an 840 MiB f16 KV cache) and re-prefills the entire
+prompt. There is no cross-request reuse, no `llama_state_seq` save/load, and no
+common-prefix cache.
+
+Consequences for goose, which is append-only but re-sends the whole
+conversation each turn (real session, 4 307 → 4 329 prompt tokens):
+
+```
+prompt=4307 completion=32 ttft=10.53s   # first tool call
+prompt=4329 completion=13 ttft=8.16s    # +22 tokens, full prompt re-prefilled
+```
+
+So every turn pays the full prefill (~8 s at 4.3k tokens, ~35 s at 16k).
+Fixing this needs one of:
+
+1. A patched `oi-kit-local-inference` (vendored) that keeps the context alive
+   or stores `copy_state_data()` after prefill and reloads it with
+   `set_state_data()` when the next prompt is a byte-exact extension.
+2. An upstream change in aaif-goose/goose (nothing merged as of 2026-12).
+3. A different engine for this server (out of scope while staying on the
+   supported crate).
+
+Also note: the llama.cpp path in alpha.16 ignores `max_tokens` (only the MLX
+path honours it), so generation runs until EOS or the context fills.
+
 ## Tests
 
 ```sh

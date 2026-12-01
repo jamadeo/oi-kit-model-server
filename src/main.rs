@@ -9,7 +9,7 @@ mod convert;
 mod openai;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
@@ -20,6 +20,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::Parser;
 use futures::StreamExt;
+use oi_kit_local_inference::config_resolver::set_model_settings_resolver;
+use oi_kit_local_inference::model::ModelSettings;
 use oi_kit_local_inference::LocalInferenceProvider;
 use oi_kit_provider_types::base::Provider;
 use oi_kit_provider_types::model::ModelConfig;
@@ -51,6 +53,44 @@ struct Args {
     /// If set, require `Authorization: Bearer <key>`.
     #[arg(long)]
     api_key: Option<String>,
+    /// Layers offloaded to Metal (llama.cpp `n_gpu_layers`). 999 = all.
+    #[arg(long, default_value_t = 999)]
+    gpu_layers: u32,
+    /// Enable llama.cpp flash attention.
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    flash_attention: bool,
+    /// Prompt batch size (llama.cpp `n_batch`).
+    #[arg(long, default_value_t = 1024)]
+    n_batch: u32,
+    /// Worker threads for generation.
+    #[arg(long)]
+    n_threads: Option<i32>,
+}
+
+#[derive(Debug, Clone)]
+struct PerfConfig {
+    gpu_layers: u32,
+    flash_attention: bool,
+    n_batch: u32,
+    n_threads: Option<i32>,
+}
+
+static PERF: OnceLock<PerfConfig> = OnceLock::new();
+
+/// `oi-kit-local-inference` resolves per-model llama.cpp settings through this
+/// public hook. Without a resolver every field is `None`, which leaves
+/// llama.cpp at `n_gpu_layers = 0` (CPU inference).
+fn resolve_model_settings(_model_id: &str) -> anyhow::Result<Option<ModelSettings>> {
+    let Some(perf) = PERF.get() else {
+        return Ok(None);
+    };
+    Ok(Some(ModelSettings {
+        n_gpu_layers: Some(perf.gpu_layers),
+        flash_attention: Some(perf.flash_attention),
+        n_batch: Some(perf.n_batch),
+        n_threads: perf.n_threads,
+        ..Default::default()
+    }))
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +185,13 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
+    let _ = PERF.set(PerfConfig {
+        gpu_layers: args.gpu_layers,
+        flash_attention: args.flash_attention,
+        n_batch: args.n_batch,
+        n_threads: args.n_threads,
+    });
+    set_model_settings_resolver(resolve_model_settings);
     let models = parse_models(&args)?;
     for entry in &models {
         info!(id = %entry.id, path = %entry.path.display(), context_limit = entry.context_limit, "model registered");
@@ -311,8 +358,11 @@ async fn chat_completions(
 
     if request.wants_stream() {
         let include_usage = request.include_usage();
+        let started = std::time::Instant::now();
+        let log_model = model_id.clone();
         let event_stream = async_stream::stream! {
             let mut provider_stream = provider_stream;
+            let mut first_delta_at: Option<std::time::Instant> = None;
             let mut role_sent = false;
             let mut tool_index: i32 = 0;
             let mut saw_tool_calls = false;
@@ -329,6 +379,9 @@ async fn chat_completions(
                         let deltas = convert::deltas_from_message(&message);
                         if deltas.is_empty() {
                             continue;
+                        }
+                        if first_delta_at.is_none() {
+                            first_delta_at = Some(std::time::Instant::now());
                         }
                         if !role_sent {
                             role_sent = true;
@@ -374,8 +427,9 @@ async fn chat_completions(
                 }
             }
 
+            let failed = failure.is_some();
             match failure {
-                Some(message) => {
+                Some(ref message) => {
                     let body = error_body(format!("local inference error: {message}"), "server_error", None);
                     yield Ok(Event::default().data(body.to_string()));
                 }
@@ -391,7 +445,7 @@ async fn chat_completions(
                     yield Ok(Event::default().data(chunk.to_string()));
 
                     if include_usage {
-                        let usage = usage_chunk.unwrap_or_else(|| json!({
+                        let usage = usage_chunk.clone().unwrap_or_else(|| json!({
                             "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0
                         }));
                         let chunk = json!({
@@ -407,6 +461,29 @@ async fn chat_completions(
                 }
             }
 
+            let total = started.elapsed().as_secs_f64();
+            let ttft = first_delta_at
+                .map(|at| at.duration_since(started).as_secs_f64())
+                .unwrap_or(total);
+            match &usage_chunk {
+                Some(usage) => info!(
+                    model = %log_model,
+                    prompt_tokens = usage["prompt_tokens"].as_u64().unwrap_or(0),
+                    completion_tokens = usage["completion_tokens"].as_u64().unwrap_or(0),
+                    ttft_s = format_args!("{ttft:.2}"),
+                    total_s = format_args!("{total:.2}"),
+                    finish_reason = if saw_tool_calls { "tool_calls" } else if failed { "error" } else { "stop" },
+                    "request complete"
+                ),
+                None => info!(
+                    model = %log_model,
+                    ttft_s = format_args!("{ttft:.2}"),
+                    total_s = format_args!("{total:.2}"),
+                    failed = failure.is_some(),
+                    "request complete (no usage)"
+                ),
+            }
+
             yield Ok(Event::default().data("[DONE]"));
         };
 
@@ -414,6 +491,7 @@ async fn chat_completions(
             .keep_alive(KeepAlive::default())
             .into_response()
     } else {
+        let started = std::time::Instant::now();
         let mut provider_stream = provider_stream;
         let mut text = String::new();
         let mut reasoning = String::new();
@@ -455,6 +533,14 @@ async fn chat_completions(
                 }
             }
         }
+
+        info!(
+            model = %model_id,
+            prompt_tokens = usage["prompt_tokens"].as_u64().unwrap_or(0),
+            completion_tokens = usage["completion_tokens"].as_u64().unwrap_or(0),
+            total_s = format_args!("{:.2}", started.elapsed().as_secs_f64()),
+            "request complete (non-streaming)"
+        );
 
         let finish_reason = if tool_calls.is_empty() { "stop" } else { "tool_calls" };
         let mut message = serde_json::Map::new();
