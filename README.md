@@ -28,6 +28,13 @@ the common non-standard `delta.reasoning_content` field.
 
 ## Build
 
+> **Local patch:** `Cargo.toml` has a `[patch.crates-io]` section pointing
+> `oi-kit-local-inference` and `oi-kit-provider-types` at `../goose/crates/…`, a
+> local goose checkout on the branch `feat/local-inference-prompt-cache` (KV
+> prompt-cache reuse; upstream PR pending). Without that checkout next to this
+> repo, delete the `[patch.crates-io]` section to build against crates.io
+> (no prompt-cache reuse).
+
 ```sh
 cargo build --release
 ```
